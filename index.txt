@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>網頁版俄羅斯方塊 - 寶石挑戰賽</title>
+    <style>
+        body {
+            background-color: #2c3e50;
+            color: #ecf0f1;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        h1 {
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        #game-container {
+            display: flex;
+            gap: 20px;
+            background: #34495e;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+
+        #canvas-container {
+            position: relative;
+        }
+
+        canvas {
+            border: 4px solid #2bc0e4;
+            background-color: #1a252f;
+            display: block;
+        }
+
+        #sidebar {
+            display: flex;
+            flex-direction: column;
+            justify-content: justify;
+            width: 200px;
+        }
+
+        .info-box {
+            background: #2c3e50;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+            border-left: 5px solid #2bc0e4;
+        }
+
+        .info-box h3 {
+            margin: 0 0 5px 0;
+            font-size: 14px;
+            color: #bdc3c7;
+            text-transform: uppercase;
+        }
+
+        .info-box p {
+            margin: 0;
+            font-size: 24px;
+            font-weight: bold;
+            color: #fff;
+        }
+
+        #controls {
+            margin-top: 15px;
+            font-size: 14px;
+            color: #bdc3c7;
+            line-height: 1.5;
+        }
+
+        #start-btn {
+            background: linear-gradient(to right, #2bc0e4, #eaecc6);
+            border: none;
+            color: #2c3e50;
+            padding: 12px;
+            font-size: 18px;
+            font-weight: bold;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+
+        #start-btn:hover {
+            transform: scale(1.05);
+        }
+
+        #start-btn:active {
+            transform: scale(0.95);
+        }
+
+        /* 遮罩層（遊戲結束/通關） */
+        #overlay {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.8);
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            border-radius: 4px;
+        }
+
+        #overlay h2 {
+            color: #e74c3c;
+            margin-bottom: 10px;
+        }
+        
+        #overlay.win h2 {
+            color: #2ecc71;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>俄羅斯方塊：寶石挑戰賽</h1>
+
+    <div id="game-container">
+        <div id="canvas-container">
+            <canvas id="tetris" width="240" height="480"></canvas>
+            <div id="overlay">
+                <h2 id="overlay-text">遊戲結束</h2>
+                <p>請按開始按鈕重新挑戰</p>
+            </div>
+        </div>
+
+        <div id="sidebar">
+            <div class="info-box">
+                <h3>Level / 關卡</h3>
+                <p id="level">1 / 5</p>
+            </div>
+            <div class="info-box">
+                <h3>Score / 分數</h3>
+                <p id="score">0</p>
+            </div>
+            <div class="info-box">
+                <h3>Time / 時間</h3>
+                <p id="time">00:00</p>
+            </div>
+            <div class="info-box" style="border-left-color: #f1c40f;">
+                <h3>Gem / 剩餘寶石</h3>
+                <p id="gems">5</p>
+            </div>
+
+            <button id="start-btn">開始遊戲</button>
+
+            <div id="controls">
+                <strong>操作說明：</strong><br>
+                ← → : 左右移動<br>
+                ↑ : 旋轉方塊<br>
+                ↓ : 加速下落<br>
+                Space : 瞬間下落
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        
+        // 放大倍率 (240x480 對應 10x20 的格子)
+        context.scale(24, 24);
+
+        // 關卡寶石目標 (過關所需消除行數)
+        const levelTargets = [5, 10, 15, 20, 25]; 
+        // 各關卡下落速度 (毫秒)
+        const levelSpeeds = [1000, 800, 600, 400, 200];
+
+        let score = 0;
+        let level = 1;
+        let gemsLeft = levelTargets[0];
+        let gameStartTime = null;
+        let timerInterval = null;
+        let dropInterval = levelSpeeds[0];
+        let dropCounter = 0;
+        let lastTime = 0;
+        let gameOver = false;
+        let gameRunning = false;
+        let animationId = null;
+
+        // 建立遊戲地圖矩阵 (10行 20列)
+        const arena = createMatrix(10, 20);
+
+        // 方塊種類與顏色
+        const colors = [
+            null,
+            '#FF0D72', // T
+            '#0DC2FF', // I
+            '#0DFF72', // S
+            '#F538FF', // Z
+            '#FF8E0D', // L
+            '#FFE138', // J
+            '#3877FF'  // O
+        ];
+
+        const pieces = 'TJLOSZI';
+        const player = {
+            pos: {x: 0, y: 0},
+            matrix: null,
+            score: 0
+        };
+
+        // 建立矩陣
+        function createMatrix(w, h) {
+            const matrix = [];
+            while (h--) {
+                matrix.push(new Array(w).fill(0));
+            }
+            return matrix;
+        }
+
+        // 建立方塊形狀
+        function createPiece(type) {
+            if (type === 'I') {
+                return [
+                    [0, 1, 0, 0],
+                    [0, 1, 0, 0],
+                    [0, 1, 0, 0],
+                    [0, 1, 0, 0],
+                ];
+            } else if (type === 'L') {
+                return [
+                    [0, 2, 0],
+                    [0, 2, 0],
+                    [0, 2, 2],
+                ];
+            } else if (type === 'J') {
+                return [
+                    [0, 3, 0],
+                    [0, 3, 0],
+                    [3, 3, 0],
+                ];
+            } else if (type === 'O') {
+                return [
+                    [4, 4],
+                    [4, 4],
+                ];
+            } else if (type === 'Z') {
+                return [
+                    [5, 5, 0],
+                    [0, 5, 5],
+                    [0, 0, 0],
+                ];
+            } else if (type === 'S') {
+                return [
+                    [0, 6, 6],
+                    [6, 6, 0],
+                    [0, 0, 0],
+                ];
+            } else if (type === 'T') {
+                return [
+                    [0, 7, 0],
+                    [7, 7, 7],
+                    [0, 0, 0],
+                ];
+            }
+        }
+
+        // 碰撞偵測
+        function collide(arena, player) {
+            const [m, o] = [player.matrix, player.pos];
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 &&
+                       (arena[y + o.y] &&
+                        arena[y + o.y][x + o.x]) !== 0) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // 合併方塊到地圖
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        arena[y + player.pos.y][x + player.pos.x] = value;
+                    }
+                });
+            });
+        }
+
+        // 畫出單一矩陣
+        function drawMatrix(matrix, offset) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        context.fillStyle = colors[value];
+                        context.fillRect(x + offset.x, y + offset.y, 1, 1);
+                        
+                        // 加個精緻的邊框線
+                        context.strokeStyle = '#1a252f';
+                        context.lineWidth = 0.05;
+                        context.strokeRect(x + offset.x, y + offset.y, 1, 1);
+                    }
+                });
+            });
+        }
+
+        // 繪製主畫面
+        function draw() {
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            drawMatrix(arena, {x: 0, y: 0});
+            drawMatrix(player.matrix, player.pos);
+        }
+
+        // 消除行與寶石邏輯
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y >= 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) {
+                        continue outer;
+                    }
+                }
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+
+                score += rowCount * 10;
+                rowCount *= 2;
+                
+                // 減少寶石數（消除一行等於收集一顆寶石）
+                gemsLeft--;
+            }
+            
+            updateStatus();
+            checkLevelProgress();
+        }
+
+        // 檢查是否過關
+        function checkLevelProgress() {
+            if (gemsLeft <= 0) {
+                if (level < 5) {
+                    level++;
+                    gemsLeft = levelTargets[level - 1];
+                    dropInterval = levelSpeeds[level - 1];
+                    alert(`恭喜通過第 ${level-1} 關！即將進入第 ${level} 關，速度變快囉！`);
+                } else {
+                    // 全關卡通過
+                    endGame(true);
+                }
+            }
+        }
+
+        // 方塊下落
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        // 瞬間下落 (Space)
+        function playerHardDrop() {
+            while (!collide(arena, player)) {
+                player.pos.y++;
+            }
+            player.pos.y--;
+            merge(arena, player);
+            playerReset();
+            arenaSweep();
+            dropCounter = 0;
+        }
+
+        // 左右移動
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) {
+                player.pos.x -= dir;
+            }
+        }
+
+        // 重置新方塊
+        function playerReset() {
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+            
+            // 如果一出生就碰撞，代表Game Over
+            if (collide(arena, player)) {
+                endGame(false);
+            }
+        }
+
+        // 方塊旋轉
+        function playerRotate(dir) {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix, dir);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -dir);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        function rotate(matrix, dir) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) {
+                    [
+                        matrix[x][y],
+                        matrix[y][x],
+                    ] = [
+                        matrix[y][x],
+                        matrix[x][y],
+                    ];
+                }
+            }
+            if (dir > 0) {
+                matrix.forEach(row => row.reverse());
+            } else {
+                matrix.reverse();
+            }
+        }
+
+        // 遊戲主迴圈
+        function update(time = 0) {
+            if (!gameRunning) return;
+
+            const deltaTime = time - lastTime;
+            lastTime = time;
+
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) {
+                playerDrop();
+            }
+
+            draw();
+            animationId = requestAnimationFrame(update);
+        }
+
+        // 更新網頁 UI 文字
+        function updateStatus() {
+            document.getElementById('score').innerText = score;
+            document.getElementById('level').innerText = `${level} / 5`;
+            document.getElementById('gems').innerText = gemsLeft < 0 ? 0 : gemsLeft;
+        }
+
+        // 計時器邏輯
+        function startTimer() {
+            gameStartTime = Date.now();
+            timerInterval = setInterval(() => {
+                const totalSeconds = Math.floor((Date.now() - gameStartTime) / 1000);
+                const minutes = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+                const seconds = (totalSeconds % 60).toString().padStart(2, '0');
+                document.getElementById('time').innerText = `${minutes}:${seconds}`;
+            }, 1000);
+        }
+
+        // 結束遊戲
+        function endGame(isWin) {
+            gameRunning = false;
+            clearInterval(timerInterval);
+            cancelAnimationFrame(animationId);
+            
+            const overlay = document.getElementById('overlay');
+            const overlayText = document.getElementById('overlay-text');
+            
+            overlay.style.display = 'flex';
+            if (isWin) {
+                overlay.classList.add('win');
+                overlayText.innerText = '恭喜通關全部關卡！';
+            } else {
+                overlay.classList.remove('win');
+                overlayText.innerText = '遊戲結束';
+            }
+        }
+
+        // 開始新遊戲
+        function startGame() {
+            // 初始化變數
+            arena.forEach(row => row.fill(0));
+            score = 0;
+            level = 1;
+            gemsLeft = levelTargets[0];
+            dropInterval = levelSpeeds[0];
+            gameOver = false;
+            gameRunning = true;
+            
+            document.getElementById('overlay').style.display = 'none';
+            document.getElementById('time').innerText = '00:00';
+            
+            clearInterval(timerInterval);
+            if (animationId) cancelAnimationFrame(animationId);
+
+            playerReset();
+            updateStatus();
+            startTimer();
+            lastTime = performance.now();
+            update();
+        }
+
+        // 鍵盤監聽事件
+        document.addEventListener('keydown', event => {
+            if (!gameRunning) return;
+            
+            if (event.key === 'ArrowLeft') {
+                playerMove(-1);
+            } else if (event.key === 'ArrowRight') {
+                playerMove(1);
+            } else if (event.key === 'ArrowDown') {
+                playerDrop();
+            } else if (event.key === 'ArrowUp') {
+                playerRotate(1);
+            } else if (event.key === ' ') {
+                event.preventDefault(); // 防止空白鍵滾動網頁
+                playerHardDrop();
+            }
+        });
+
+        document.getElementById('start-btn').addEventListener('click', startGame);
+    </script>
+</body>
+</html>
